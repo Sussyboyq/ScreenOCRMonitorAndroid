@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="background">#121417</color>
+    <color name="surface">#1E2125</color>
+    <color name="card_border">#2D3238</color>
+    <color name="text_primary">#ECEFF1</color>
+    <color name="text_secondary">#A4ACB5</color>
+    <color name="btn_disabled">#3A3F45</color>
+</resources>
