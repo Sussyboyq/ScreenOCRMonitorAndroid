@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Screen OCR Monitor</string>
+    <string name="app_name">Screen OCR Automator</string>
     <string name="screen_region">1. Screen Region</string>
     <string name="preset_conditions">2. Preset &amp; Match Conditions</string>
     <string name="settings_alerts">3. Settings &amp; Alerts</string>
@@ -21,4 +21,5 @@
     <string name="stop_alarm">🔕 STOP ALARM / SILENCE</string>
     <string name="start_monitoring">▶ START MONITORING</string>
     <string name="stop_monitoring">⏹ STOP MONITORING</string>
+    <string name="accessibility_service_description">Performs only the taps and swipes configured by the user in Automation Studio.</string>
 </resources>

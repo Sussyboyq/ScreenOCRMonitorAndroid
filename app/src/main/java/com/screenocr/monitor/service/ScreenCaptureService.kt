@@ -25,6 +25,7 @@ import androidx.core.app.NotificationCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.screenocr.monitor.MainActivity
+import com.screenocr.monitor.automation.AutomationRunner
 import com.screenocr.monitor.R
 import com.screenocr.monitor.model.AppConfig
 import com.screenocr.monitor.model.MatchMode
@@ -627,8 +628,11 @@ class ScreenCaptureService : LifecycleService() {
                                     )
                                 }
 
-                                if (ocrText.isNotBlank()) {
+                                // Feed every OCR frame, including blank frames, so a user-enabled
+                                // continuous normal sequence can start without visible text.
+                                AutomationRunner.onOcrText(this@ScreenCaptureService, ocrText)
 
+                                if (ocrText.isNotBlank()) {
                                     val displayText =
                                         if (cleanDisplay.length > 60) {
                                             cleanDisplay.substring(0, 57) + "..."
@@ -810,6 +814,14 @@ class ScreenCaptureService : LifecycleService() {
         }
     }
 
+    fun triggerAutomationAlarm() {
+        alarmPlayer.triggerAlarm(continuous = false, beepIntervalSeconds = 0.8)
+    }
+
+    fun stopAutomationAlarm() {
+        alarmPlayer.stopAlarm()
+    }
+
     private fun triggerMatchAlert(matchedTarget: String) {
         alarmPlayer.triggerAlarm(
             appConfig.continuousBeep,
@@ -825,6 +837,7 @@ class ScreenCaptureService : LifecycleService() {
         if (!isMonitoring && mediaProjection == null) return
 
         isMonitoring = false
+        AutomationRunner.stop()
 
         monitoringJob?.cancel()
         monitoringJob = null

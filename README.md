@@ -1,95 +1,49 @@
-# Screen OCR Monitor & Alert System (Android)
+# Screen OCR Automator
 
-A modern, high-performance native Android application for real-time on-device screen OCR monitoring, floating overlay region borders, and continuous sound/vibration alerts.
+A separate-install Android app built from the Screen OCR Monitor project. The original app ID remains `com.screenocr.monitor`; this app uses `com.screenocr.monitor.automator`, so both can be installed side by side.
 
----
+## Preserved OCR features
 
-## Features
+- MediaProjection screen capture and ML Kit on-device OCR
+- Existing multi-target OCR matching and match modes
+- Existing alarms, overlay controls, and local preferences
+- Existing companion app module remains separate
 
-- **On-Device OCR (Google ML Kit)**: 100% offline, zero latency, runs directly on device hardware with high accuracy.
-- **MediaProjection Screen Capture**: High-efficiency background capture service capturing only the active monitored region.
-- **Floating Region Border Overlay (`SYSTEM_ALERT_WINDOW`)**:
-  - Live red border box overlaying the exact coordinates on top of whatever app you are monitoring.
-  - Interactive touch-drag to move and corner drag-handle to resize the monitoring box directly on screen.
-  - Floating toolbar with quick **Start / Stop Monitoring**, **🔕 Silence Alarm**, and **Region Toggle** controls.
-- **Mathematical & Text Condition Matching**:
-  - `Higher than (>)`
-  - `Lower than (<)`
-  - `Equal to (=)`
-  - `Higher or Equal (>=)`
-  - `Lower or Equal (<=)`
-  - `Contains`
-  - `Exact`
-  - `Regex`
-  - `Fuzzy Similarity` (with custom threshold slider)
-- **Continuous Beeping & Audio Alerts**:
-  - Repeating alert tone with customizable beep interval (`0.1s` – `10.0s`).
-  - Instant silence via floating overlay button, persistent notification action, or main UI.
-- **Auto-Persistence**: All settings, intervals, presets, and region dimensions persist across app sessions.
+## User-configurable automation
 
----
+Open **Automation Studio** from the main screen.
 
-## Project Structure
+- Create any number of named sequences.
+- Create OCR triggers with comma-separated phrases.
+- Choose Contains, Exact, Regex, numeric greater-than, numeric less-than, or numeric-equal matching.
+- Choose whether any phrase or all phrases must match.
+- Configure case sensitivity, enabled state, priority, and whether normal automation resumes afterward.
+- Create one optional continuous normal sequence.
+- Add/edit/delete/reorder actions: Tap, Long Press, Swipe, Wait, OCR Wait, Alarm, Stop Alarm, and Stop.
+- Configure repeat counts, delays, coordinates, and OCR wait timeouts.
+- Coordinates are normalized to the screen (0.0 to 1.0), so they scale with display size.
 
-```
-android_app/
-├── app/
-│   ├── build.gradle.kts
-│   ├── proguard-rules.pro
-│   └── src/
-│       ├── main/
-│       │   ├── AndroidManifest.xml
-│       │   ├── java/com/screenocr/monitor/
-│       │   │   ├── MainActivity.kt               # Main configuration & log console UI
-│       │   │   ├── model/
-│       │   │   │   ├── AppConfig.kt              # App settings data model
-│       │   │   │   └── MatchMode.kt              # Match mode enum (Math, Regex, Text)
-│       │   │   ├── ocr/
-│       │   │   │   ├── MLKitOcrEngine.kt         # On-device Google ML Kit Text Recognition
-│       │   │   │   └── MatchEvaluator.kt         # String & mathematical evaluator engine
-│       │   │   ├── service/
-│       │   │   │   ├── AlarmPlayer.kt            # ToneGenerator & haptic vibrator engine
-│       │   │   │   ├── OverlayService.kt         # Floating border & controls window manager
-│       │   │   │   └── ScreenCaptureService.kt   # Foreground MediaProjection capture service
-│       │   │   └── utils/
-│       │   │       └── PreferencesManager.kt     # SharedPreferences persistence
-│       │   └── res/                              # Layouts, colors, drawables, themes
-│       └── test/
-│           └── java/com/screenocr/monitor/
-│               └── MatchEvaluatorTest.kt         # Mathematical & string evaluation unit tests
-├── build.gradle.kts
-├── settings.gradle.kts
-└── gradle.properties
-```
+### Accessibility setup
 
----
+Android requires the user to explicitly enable **Screen OCR Automator input control** under Android Settings → Accessibility. The service uses Android's accessibility gesture API to dispatch configured taps and swipes. The app does not use root or attempt to bypass game protections.
 
-## How to Build & Run
+The optional recorder listens for accessibility click/long-click events and scroll events from other apps. It saves normalized tap/long-press coordinates and approximates accessible scroll events as swipes. It works only when the target app exposes accessible controls. Many games draw their own touch surfaces and do not expose individual taps or raw swipe paths; for those, enter coordinates manually and configure swipes manually. The recorder does not intercept or replay every raw touchscreen motion.
 
-### Method 1: In Android Studio
-1. Open **Android Studio**.
-2. Select **Open** and choose the `c:\Users\imran\screen_ocr_monitor\android_app` directory.
-3. Wait for Gradle Sync to complete.
-4. Connect an Android device (via USB with USB Debugging enabled) or start an Android Emulator (API 26+).
-5. Click **Run (`Shift + F10`)** to build and install the APK.
+### Running sequences
 
-### Method 2: Command Line Build (Gradle)
-```bash
-cd android_app
-./gradlew assembleDebug
-```
-The compiled APK will be located at:
-`app/build/outputs/apk/debug/app-debug.apk`
+The OCR service feeds each recognized frame to the automation coordinator, including blank frames. This allows an enabled continuous normal sequence to start even when the screen contains no recognized text. A newly matched trigger sequence pauses a running normal sequence. Priority sequences can interrupt another triggered sequence. When a triggered sequence finishes, normal automation resumes only if that sequence's **Resume normal sequence** option is enabled. Use **Stop all automation** to pause execution and **Resume normal** to allow the continuous sequence to start again.
 
-Install to a connected device via ADB:
-```bash
-adb install app/build/outputs/apk/debug/app-debug.apk
-```
+## Firebase
 
----
+The original main app's `google-services.json` was not copied into this new app because it belongs to the old application ID. The Google Services Gradle plugin is intentionally not applied to this new app, so it starts in local mode instead of trying to initialize Firebase with the old identity. The companion module retains its own Firebase configuration. To restore cloud sync for the new main app, register `com.screenocr.monitor.automator` as a separate Android app in the Firebase project, download its matching `google-services.json`, place it at `app/google-services.json`, and apply `com.google.gms.google-services` to the app module.
 
-## Permissions Required on Android
+## Build
 
-1. **Display over other apps**: Prompted on first launch to allow the red region border and floating action bar over other apps.
-2. **Screen Recording / Capture**: Prompted by Android system dialog (`MediaProjection`) when tapping **Start Monitoring**.
-3. **Notifications**: For background service status and one-tap alarm silencing.
+The GitHub Actions workflow builds the new main APK and the companion APK. From GitHub: Actions → Build Android APK → Run workflow. Download the generated artifact after the workflow succeeds.
+
+## Safety and compatibility
+
+- Screen capture and Accessibility permissions are separate Android permissions and must be granted by the user.
+- Android, the target app, or a game may reject or ignore injected gestures.
+- Automated input may violate a game's or service's rules. Use only where permitted.
+- The app does not include any hardcoded Pokémon, shiny, starter, or game-specific trigger.

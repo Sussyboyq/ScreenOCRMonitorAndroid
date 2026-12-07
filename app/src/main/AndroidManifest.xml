@@ -38,6 +38,24 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <activity
+            android:name=".automation.AutomationActivity"
+            android:exported="false"
+            android:label="Automation Studio" />
+
+        <service
+            android:name=".automation.AutomationAccessibilityService"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true"
+            android:label="Screen OCR Automator input control">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/automation_accessibility_service" />
+        </service>
+
         <!-- Floating Border & Controls Overlay Service -->
         <service
             android:name=".service.OverlayService"

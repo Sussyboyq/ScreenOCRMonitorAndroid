@@ -20,7 +20,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Screen OCR Monitor"
+                android:text="Screen OCR Automator"
                 android:textColor="@color/primary_dark"
                 android:textSize="22sp"
                 android:textStyle="bold" />
@@ -450,6 +450,15 @@
                             android:textSize="12sp"
                             android:textStyle="bold" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAutomationStudio"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:text="⚙ AUTOMATION STUDIO"
+                        android:textAllCaps="false"
+                        app:cornerRadius="10dp" />
 
                     <LinearLayout
                         android:layout_width="match_parent"

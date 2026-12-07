@@ -16,6 +16,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ScreenOCRMonitor"
+rootProject.name = "ScreenOCRAutomator"
 include(":app")
 include(":companion")

@@ -233,6 +233,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        binding.btnAutomationStudio.setOnClickListener {
+            startActivity(Intent(this, com.screenocr.monitor.automation.AutomationActivity::class.java))
+        }
+
         // Stop Alarm
         binding.btnStopAlarm.setOnClickListener {
             ScreenCaptureService.instance?.stopAlarm()
