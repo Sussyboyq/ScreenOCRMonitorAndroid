@@ -71,6 +71,7 @@ class ScreenCaptureService : LifecycleService() {
 
     // Confined to the monitoring coroutine: lets static screens (no new frame) keep feeding automation
     // without re-running OCR.
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
     private var lastFrame: Bitmap? = null
     private var lastOcrText: String? = null
 
@@ -218,13 +219,13 @@ class ScreenCaptureService : LifecycleService() {
                             "MediaProjection stopped by system.",
                             "ERROR"
                         )
-                        AutomationState.setCaptureError(
-                            "Android stopped screen capture (for example the system 'Stop sharing' button, " +
-                                "or the screen was locked). Press START again."
-                        )
-
                         synchronized(this@ScreenCaptureService) {
                             if (mediaProjection !== projection) return
+
+                            AutomationState.setCaptureError(
+                                "Android stopped screen capture (for example the system 'Stop sharing' button, " +
+                                    "or the screen was locked). Press START again."
+                            )
 
                             virtualDisplay?.release()
                             virtualDisplay = null
@@ -581,10 +582,21 @@ class ScreenCaptureService : LifecycleService() {
                 "ERROR"
             )
             AutomationState.setCaptureError("Nothing to do yet: add text to watch for, or enable a sequence.")
+            // Screen capture was already granted and started; release it so no stray screen-sharing session is left running.
+            stopMonitoring()
             return
         }
 
         isMonitoring = true
+        // Keeps the CPU running so waits and reading don't freeze when the phone tries to sleep.
+        try {
+            if (wakeLock?.isHeld != true) {
+                val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+                wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ScreenOCR:monitoring").apply {
+                    acquire(12 * 60 * 60 * 1000L)
+                }
+            }
+        } catch (e: Exception) { log("Could not keep the CPU awake: ${e.message}", "ERROR") }
         AutomationState.setMonitoring(true)
         AutomationState.setCaptureError(null)
         AutomationState.setOcrStatus("Starting…")
@@ -750,10 +762,12 @@ class ScreenCaptureService : LifecycleService() {
                         }
 
                     } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         log(
                             "OCR Loop error: ${e.message}",
                             "ERROR"
                         )
+                        AutomationState.setOcrStatus("Problem: ${e.message}")
                     }
 
                     val pollDelay =
@@ -908,6 +922,8 @@ class ScreenCaptureService : LifecycleService() {
         if (!isMonitoring && mediaProjection == null) return
 
         isMonitoring = false
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
+        wakeLock = null
         AutomationState.setMonitoring(false)
         AutomationState.setOcrStatus("Not running")
         AutomationRunner.stop()
@@ -995,6 +1011,8 @@ class ScreenCaptureService : LifecycleService() {
 
         ocrEngine.close()
 
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) { }
+        wakeLock = null
         AutomationState.setMonitoring(false)
         instance = null
 

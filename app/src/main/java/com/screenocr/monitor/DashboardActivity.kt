@@ -40,6 +40,16 @@ class DashboardActivity : AppCompatActivity() {
     private lateinit var seeHost: LinearLayout
     private lateinit var historyHost: LinearLayout
 
+    private val sectionKeys = HashMap<String, String>()
+    private var autoStepView: TextView? = null
+
+    /** Rebuilding a card while a finger is on its button makes taps get lost, so only rebuild when the content really changed. */
+    private fun changed(name: String, key: String): Boolean {
+        if (sectionKeys[name] == key) return false
+        sectionKeys[name] = key
+        return true
+    }
+
     private val captureLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == RESULT_OK && r.data != null) {
             AutomationState.setCaptureError(null)
@@ -55,7 +65,13 @@ class DashboardActivity : AppCompatActivity() {
         renderAll()
     }
 
-    private val notificationLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { renderAll() }
+    private var askedNotifications = false
+    private var startAfterNotificationAnswer = false
+
+    private val notificationLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        renderAll()
+        if (startAfterNotificationAnswer) { startAfterNotificationAnswer = false; onStartPressed() }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,6 +130,10 @@ class DashboardActivity : AppCompatActivity() {
         else "Off — needed for tapping and swiping" to Ui.RED
     }
 
+    private fun batteryOk(): Boolean = try {
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Exception) { true }
+
     private fun notificationsGranted() =
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -142,8 +162,9 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun renderStartStop() {
         val ctx = this
-        startStopHost.removeAllViews()
         val on = AutomationState.monitoring.value
+        if (!changed("start", "$on|${AutomationState.captureError.value}")) return
+        startStopHost.removeAllViews()
         val (card, c) = Ui.card(ctx, if (on) Ui.GREEN else null)
         c.addView(Ui.title(ctx, if (on) "● Monitoring is ON" else "Monitoring is OFF", 20f).apply { setTextColor(if (on) Ui.GREEN else Ui.textPrimary(ctx)) })
         c.addView(Ui.hint(ctx, if (on) "The app is reading your screen and running your automations." else "Press START, then open your game."))
@@ -157,10 +178,12 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun renderSetup() {
         val ctx = this
+        val (accText, accColor) = accessibilityState()
+        val battery = batteryOk()
+        if (!changed("setup", "$accText|${AutomationState.monitoring.value}|${AutomationState.ocrStatus.value}|${notificationsGranted()}|${Settings.canDrawOverlays(this)}|$battery")) return
         setupHost.removeAllViews()
         val (card, c) = Ui.card(ctx)
         c.addView(Ui.heading(ctx, "Is everything ready?"))
-        val (accText, accColor) = accessibilityState()
         c.addView(statusRow("Accessibility (taps & swipes)", accText, accColor,
             if (accColor != Ui.GREEN) "Open Accessibility settings" to { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } else null))
         val on = AutomationState.monitoring.value
@@ -169,6 +192,10 @@ class DashboardActivity : AppCompatActivity() {
             if (on) Ui.GREEN else Ui.GREY))
         c.addView(statusRow("Text reading (OCR)", AutomationState.ocrStatus.value,
             if (!on) Ui.GREY else if (AutomationState.ocrStatus.value.startsWith("Problem")) Ui.RED else Ui.GREEN))
+        if (!battery) {
+            c.addView(statusRow("Battery (keeps it running)", "Android may close the app in the background. Set it to \"Unrestricted\" / not optimised.", Ui.ORANGE,
+                "Open battery settings" to { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }))
+        }
         if (!notificationsGranted()) {
             c.addView(statusRow("Notifications", "Allow them so Android shows that monitoring is running.", Ui.ORANGE,
                 "Allow notifications" to { notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }))
@@ -182,21 +209,27 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun renderAutomation() {
         val ctx = this
-        autoHost.removeAllViews()
         val st = AutomationState.status.value
         val seqs = AutomationRepository.flow.value
         val running = st.runningName != null
+        val key = "${st.runningName}|${st.paused}|${st.stoppedByUser}|${st.loopOnHold}|${st.lastError}|${st.message}|" +
+            seqs.joinToString(";") { "${it.id}${it.enabled}${it.continuous}${it.name}${StepFormat.needsGestures(it)}" } +
+            "|${AutomationState.accessibilityConnected.value}"
+        if (!changed("auto", key)) { autoStepView?.text = st.stepText; return }
+        autoHost.removeAllViews()
+        autoStepView = null
         val (card, c) = Ui.card(ctx, if (running) Ui.GREEN else null)
         c.addView(Ui.heading(ctx, "Automation"))
         val loop = seqs.firstOrNull { it.continuous && it.enabled }
         val triggers = seqs.count { !it.continuous && it.enabled }
         c.addView(Ui.body(ctx, when {
             st.stoppedByUser -> "■ Stopped by you"
+            st.loopOnHold && !running -> "⏸ The all-the-time sequence is on hold"
             st.paused -> "⏸ Paused"
             running -> "▶ Running: ${st.runningName}"
             else -> "Idle (waiting)"
         }, 16f))
-        if (running && st.stepText.isNotEmpty()) c.addView(Ui.hint(ctx, st.stepText))
+        if (running) { autoStepView = Ui.hint(ctx, st.stepText); c.addView(autoStepView) }
         c.addView(Ui.hint(ctx, "All-the-time sequence: ${loop?.name ?: "none turned on"}\nTriggered sequences turned on: $triggers"))
         if (seqs.none { it.enabled }) c.addView(Ui.hint(ctx, "Nothing is turned on yet. Open Automation Studio to make or turn on a sequence."))
         val needsTaps = seqs.any { it.enabled && StepFormat.needsGestures(it) }
@@ -208,7 +241,7 @@ class DashboardActivity : AppCompatActivity() {
             c.addView(Ui.button(ctx, "Dismiss message", Ui.BtnStyle.TEXT) { AutomationState.clearError() })
         }
         val pauseBtn = when {
-            st.stoppedByUser -> Ui.button(ctx, "▶ Run automations again", Ui.BtnStyle.TONAL) { AutomationRunner.resumeNormal() }
+            st.stoppedByUser || st.loopOnHold -> Ui.button(ctx, "▶ Run automations again", Ui.BtnStyle.TONAL) { AutomationRunner.resumeNormal() }
             st.paused -> Ui.button(ctx, "▶ Resume", Ui.BtnStyle.TONAL) { AutomationRunner.resume() }
             else -> Ui.button(ctx, "⏸ Pause", Ui.BtnStyle.TONAL) { AutomationRunner.pause() }
         }
@@ -220,10 +253,11 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun renderSee() {
         val ctx = this
+        val t = AutomationState.recentOcr.value
+        if (!changed("see", t)) return
         seeHost.removeAllViews()
         val (card, c) = Ui.card(ctx)
         c.addView(Ui.heading(ctx, "Last text the app read"))
-        val t = AutomationState.recentOcr.value
         c.addView(Ui.body(ctx, if (t.isBlank()) "Nothing yet. Press START and open your game." else t, 14f).apply {
             setTextIsSelectable(true); if (t.isBlank()) setTextColor(Ui.textSecondary(ctx))
         })
@@ -232,10 +266,11 @@ class DashboardActivity : AppCompatActivity() {
 
     private fun renderHistory() {
         val ctx = this
+        val h = AutomationState.history.value
+        if (!changed("hist", "${h.size}|${h.firstOrNull()?.time}")) return
         historyHost.removeAllViews()
         val (card, c) = Ui.card(ctx)
         c.addView(Ui.heading(ctx, "Recent triggers"))
-        val h = AutomationState.history.value
         if (h.isEmpty()) c.addView(Ui.hint(ctx, "Nothing has triggered yet. When your words show up on screen, it appears here."))
         else {
             h.take(6).forEach { e ->
@@ -250,7 +285,13 @@ class DashboardActivity : AppCompatActivity() {
     // ------------------------------------------------------------------ start
 
     private fun onStartPressed() {
-        if (!notificationsGranted()) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (!notificationsGranted() && !askedNotifications) {
+            // Ask once, then carry on with starting once the person has answered (never two dialogs at once).
+            askedNotifications = true
+            startAfterNotificationAnswer = true
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
         val seqs = AutomationRepository.flow.value
         val needsTaps = seqs.any { it.enabled && StepFormat.needsGestures(it) }
         if (needsTaps && AutomationAccessibilityService.instance == null) {

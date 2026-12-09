@@ -116,6 +116,9 @@ object AutomationRepository {
         synchronized(lock) {
             val list = ensureLoaded(context)
             block(list)
+            // Round-trip so two sequences can never share one object in memory (e.g. after a copy).
+            val fresh = deepCopy(list)
+            list.clear(); list.addAll(fresh)
             AutomationNormalizer.normalize(list)
             val ok = prefs(context).edit().putString(KEY, gson.toJson(list)).commit()
             if (!ok) AutomationState.reportError("Could not save sequences to storage.")

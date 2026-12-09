@@ -33,6 +33,8 @@ import kotlinx.coroutines.withContext
  */
 object AutomationRunner {
     private const val TAG = "AutomationRunner"
+    private const val MIN_TRIGGER_GAP_MS = 1500L
+    private const val MIN_GESTURE_GAP_MS = 150L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile private var activeJob: Job? = null
@@ -52,6 +54,9 @@ object AutomationRunner {
     @Volatile private var paused = false
 
     @Volatile private var retryAfter = 0L
+    @Volatile private var failureStreak = 0
+    @Volatile private var gestureFailures = 0
+    @Volatile private var lastGestureAt = 0L
     private var currentlyMatched: Set<String> = emptySet()
     private val lastRun = HashMap<String, Long>()
 
@@ -75,7 +80,8 @@ object AutomationRunner {
 
         val matchingNow = sequences.filter { !it.continuous && triggerMatches(it, text, frame) }
         val matchingIds = matchingNow.map { it.id }.toSet()
-        val newly = matchingNow.filter { it.id !in currentlyMatched && now - (lastRun[it.id] ?: 0L) >= it.cooldownMs }
+        // Never re-run the same trigger more often than every 1.5 s, even with cooldown 0 (guards against OCR flicker).
+        val newly = matchingNow.filter { it.id !in currentlyMatched && now - (lastRun[it.id] ?: 0L) >= maxOf(it.cooldownMs, MIN_TRIGGER_GAP_MS) }
         val triggered = newly.sortedByDescending { it.priority }.firstOrNull()
 
         var consumed = matchingIds
@@ -85,7 +91,8 @@ object AutomationRunner {
             val mayInterrupt = !running || activeIsContinuous || triggered.priority
             if (mayInterrupt && ensureCanRun(triggered)) {
                 lastRun[triggered.id] = now
-                normalOnHold = !triggered.resumeNormalAfter
+                // Only ever turn the hold ON here; a hold set earlier (Stop action, failures) must not be cleared by a trigger.
+                if (!triggered.resumeNormalAfter) setLoopHold(true)
                 AutomationState.addHistory(triggered.name, describeMatch(triggered, preview))
                 startRun(app, triggered, loop = false, isTest = false, startDelayMs = 0)
                 currentlyMatched = matchingIds
@@ -157,7 +164,13 @@ object AutomationRunner {
         normalOnHold = false
         paused = false
         retryAfter = 0L
-        AutomationState.updateStatus { it.copy(stoppedByUser = false, paused = false, message = if (it.runningName == null) "Ready" else it.message) }
+        failureStreak = 0
+        AutomationState.updateStatus { it.copy(stoppedByUser = false, loopOnHold = false, paused = false, message = if (it.runningName == null) "Ready" else it.message) }
+    }
+
+    private fun setLoopHold(on: Boolean) {
+        normalOnHold = on
+        AutomationState.updateStatus { it.copy(loopOnHold = on) }
     }
 
     fun pause() {
@@ -230,7 +243,8 @@ object AutomationRunner {
                     if (idx >= steps.size) {
                         if (!loop || steps.isEmpty()) return@loop
                         // Guard against a loop that does nothing time-consuming (would burn CPU).
-                        if (SystemClock.elapsedRealtime() - passStart < 50L) sleepPausable(250L, isTest)
+                        failureStreak = 0
+                        if (SystemClock.elapsedRealtime() - passStart < 250L) sleepPausable(250L, isTest)
                         passStart = SystemClock.elapsedRealtime()
                         idx = 0
                         continue
@@ -239,9 +253,21 @@ object AutomationRunner {
                     awaitIfPaused(isTest)
                     setStep(sequence, "${idx + 1}/${steps.size}: ${StepFormat.summary(step)}", isTest)
                     val outcome = execute(step, isTest)
+                    failureStreak = 0
                     when (outcome) {
-                        StepOutcome.STOP_SEQUENCE -> return@loop
-                        StepOutcome.RESTART_SEQUENCE -> idx = 0
+                        StepOutcome.STOP_SEQUENCE -> {
+                            // A Stop in the all-the-time sequence must really stop it, not let it restart on the next screen reading.
+                            if (loop && !isTest) {
+                                setLoopHold(true)
+                                AutomationState.updateStatus { it.copy(message = "The all-the-time sequence was stopped by a Stop action. Press \"Run automations again\" to restart it.") }
+                            }
+                            return@loop
+                        }
+                        StepOutcome.RESTART_SEQUENCE -> {
+                            if (SystemClock.elapsedRealtime() - passStart < 250L) sleepPausable(250L, isTest)
+                            passStart = SystemClock.elapsedRealtime()
+                            idx = 0
+                        }
                         StepOutcome.SKIP_NEXT -> idx += 2
                         StepOutcome.CONTINUE -> idx += 1
                     }
@@ -253,6 +279,10 @@ object AutomationRunner {
             Log.e(TAG, "Sequence '${sequence.name}' failed", e)
             AutomationState.reportError("\"${sequence.name}\" stopped: ${e.message ?: e.javaClass.simpleName}")
             retryAfter = System.currentTimeMillis() + 5000L
+            if (loop && !isTest && ++failureStreak >= 5) {
+                setLoopHold(true)
+                AutomationState.reportError("The all-the-time sequence failed 5 times in a row and was put on hold. Fix the problem, then press \"Run automations again\".")
+            }
         } finally {
             synchronized(this) {
                 if (runToken == token) {
@@ -263,7 +293,7 @@ object AutomationRunner {
                     if (isTest) { currentlyMatched = emptySet(); if (!heldBefore) held = false }
                     AutomationState.updateStatus {
                         it.copy(runningSequenceId = null, runningName = null, stepText = "", isTest = false,
-                            message = if (held) "Stopped" else if (it.lastError != null) "Stopped by an error" else "Ready")
+                            message = if (held) "Stopped" else if (normalOnHold && it.message.startsWith("The all-the-time")) it.message else if (it.lastError != null) "Stopped by an error" else "Ready")
                     }
                 }
             }
@@ -278,23 +308,31 @@ object AutomationRunner {
             currentCoroutineContext().ensureActive()
             awaitIfPaused(isTest)
             val acc = AutomationAccessibilityService.instance
+            if (StepFormat.needsGestures(step)) waitWhileOwnAppInFront(acc, isTest)
             when (step.type) {
                 AutomationActionType.TAP -> {
                     requireAcc(acc)
-                    gesture("Tap") { acc!!.tap(step.x, step.y, 80L) }
+                    gesture("Tap") { it.tap(step.x, step.y, 100L) }
                 }
                 AutomationActionType.LONG_PRESS -> {
                     requireAcc(acc)
-                    gesture("Long press") { acc!!.tap(step.x, step.y, step.durationMs.coerceIn(500L, 10000L)) }
+                    gesture("Long press") { it.tap(step.x, step.y, step.durationMs.coerceIn(500L, 10000L)) }
                 }
                 AutomationActionType.SWIPE -> {
                     requireAcc(acc)
-                    gesture("Swipe") { acc!!.swipe(step.x, step.y, step.endX, step.endY, step.durationMs) }
+                    gesture("Swipe") { it.swipe(step.x, step.y, step.endX, step.endY, step.durationMs) }
                 }
                 AutomationActionType.CLICK_TEXT -> {
                     requireAcc(acc)
-                    if (!acc!!.clickText(step.text, step.caseSensitive))
-                        throw IllegalStateException("No button labelled \"${step.text}\" was found on screen (the app may not expose its buttons).")
+                    // The button may take a moment to appear: look for up to 3 seconds, then skip (don't abort the whole sequence).
+                    var done = false
+                    val until = SystemClock.elapsedRealtime() + 3000L
+                    while (!done && SystemClock.elapsedRealtime() < until) {
+                        currentCoroutineContext().ensureActive()
+                        done = AutomationAccessibilityService.instance?.clickText(step.text, step.caseSensitive) == true
+                        if (!done) delay(300L)
+                    }
+                    if (!done) AutomationState.updateStatus { it.copy(message = "Button \"${step.text}\" not found; skipped") }
                 }
                 AutomationActionType.WAIT -> sleepPausable(step.durationMs.coerceIn(0L, 3_600_000L), isTest)
                 AutomationActionType.OCR_WAIT -> {
@@ -321,10 +359,49 @@ object AutomationRunner {
         if (acc == null) throw IllegalStateException("The accessibility service is off. Turn it on in Android Settings → Accessibility.")
     }
 
-    private suspend fun gesture(what: String, block: suspend () -> Boolean) {
-        if (block()) return
-        delay(150L)
-        if (!block()) throw IllegalStateException("$what was not delivered. Android cancelled it, or the app blocks injected touches.")
+    /**
+     * Sends one touch, retrying up to 3 times (Android cancels touches now and then, e.g. when a finger touches the
+     * screen or the window changes). A touch that still fails is skipped, not fatal. Only a long run of failures
+     * (blocked app / service gone) stops the sequence.
+     */
+    private suspend fun gesture(what: String, block: suspend (AutomationAccessibilityService) -> Boolean) {
+        var attempt = 0
+        while (attempt < 3) {
+            spaceGestures()
+            val acc = AutomationAccessibilityService.instance
+                ?: throw IllegalStateException("The accessibility service is off. Turn it on in Android Settings → Accessibility.")
+            val ok = try { block(acc) } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+            lastGestureAt = SystemClock.elapsedRealtime()
+            if (ok) { gestureFailures = 0; return }
+            attempt++
+            delay(150L * attempt)
+        }
+        gestureFailures++
+        AutomationState.updateStatus { it.copy(message = "$what was not delivered; skipped it and carried on") }
+        if (gestureFailures >= 8) {
+            gestureFailures = 0
+            throw IllegalStateException("$what failed 8 times in a row. Android or the app is blocking taps.")
+        }
+    }
+
+    /** Keeps at least [MIN_GESTURE_GAP_MS] between touches so a mistake can never turn into a click storm. */
+    private suspend fun spaceGestures() {
+        val wait = MIN_GESTURE_GAP_MS - (SystemClock.elapsedRealtime() - lastGestureAt)
+        if (wait > 0) delay(wait)
+    }
+
+    /** Never tap while this app's own screens are in front (that would press our own buttons). */
+    private suspend fun waitWhileOwnAppInFront(acc: AutomationAccessibilityService?, isTest: Boolean) {
+        var told = false
+        while (acc != null && acc.isOwnAppInForeground()) {
+            currentCoroutineContext().ensureActive()
+            if (!told) {
+                told = true
+                AutomationState.updateStatus { it.copy(message = "Waiting: Screen OCR Automator is on screen. Open your game and it will continue.") }
+            }
+            delay(300L)
+        }
+        if (told) AutomationState.updateStatus { it.copy(message = if (paused) "Paused" else "Running") }
     }
 
     /** Waits for the text to appear in a frame captured after this step began. */

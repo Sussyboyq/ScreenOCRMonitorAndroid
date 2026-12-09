@@ -4,7 +4,7 @@ package com.screenocr.monitor.automation
 object AutomationTriggerMatcher {
 
     fun splitTargets(csv: String): List<String> =
-        csv.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        csv.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
 
     fun matches(sequence: AutomationSequence, ocrText: String): Boolean =
         matchText(ocrText, sequence.triggerText, sequence.triggerMode, sequence.caseSensitive, sequence.requireAllTargets)

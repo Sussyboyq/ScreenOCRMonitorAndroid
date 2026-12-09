@@ -28,6 +28,8 @@ class AutomationActivity : AppCompatActivity() {
 
     private lateinit var list: LinearLayout
     private lateinit var banner: LinearLayout
+    private var lastKey = ""
+    private val stepViews = HashMap<String, TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +66,18 @@ class AutomationActivity : AppCompatActivity() {
         val ctx = this
         val seqs = AutomationRepository.flow.value
         val status = AutomationState.status.value
+        val recState = AutomationRecorder.state.value
+
+        // Rebuilding cards while a finger is on a button loses the tap; only rebuild when something visible changed.
+        val key = seqs.joinToString(";") {
+            "${it.id}|${it.name}|${it.enabled}|${it.continuous}|${it.priority}|${it.steps.size}|${it.triggerText}|${it.visual?.isTrained}|${StepFormat.estimateMs(it)}"
+        } + "#${status.runningSequenceId}|${status.isTest}#${AutomationState.accessibilityConnected.value}#${recState.active}|${recState.capturedCount}|${recState.sequenceName}"
+        if (key == lastKey) {
+            status.runningSequenceId?.let { stepViews[it]?.text = status.stepText }
+            return
+        }
+        lastKey = key
+        stepViews.clear()
 
         banner.removeAllViews()
         if (!AutomationState.accessibilityConnected.value) {
@@ -124,7 +138,11 @@ class AutomationActivity : AppCompatActivity() {
             }
         }
         inner.addView(Ui.hint(ctx, detail))
-        if (running) inner.addView(Ui.body(ctx, status.stepText, 13f).apply { setTextColor(Ui.GREEN) })
+        if (running) {
+            val stepView = Ui.body(ctx, status.stepText, 13f).apply { setTextColor(Ui.GREEN) }
+            stepViews[s.id] = stepView
+            inner.addView(stepView)
+        }
 
         val switchRow = Ui.switch(ctx, if (s.enabled) "Turned on" else "Turned off", s.enabled) { on ->
             AutomationRepository.update(ctx, s.id) { it.enabled = on }

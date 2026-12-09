@@ -29,12 +29,22 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit // all input is driven explicitly
 
+    /**
+     * True only while Screen OCR Automator itself is the window in front (asked fresh each time, so it
+     * can never get "stuck"). Taps there would press our own buttons. Unknown (null) counts as "not ours".
+     */
+    fun isOwnAppInForeground(): Boolean {
+        val pkg = try { rootInActiveWindow?.packageName?.toString() } catch (_: Exception) { null }
+        return pkg == packageName
+    }
+
     override fun onInterrupt() = Unit
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         overlay = GestureCaptureOverlay(this)
+
         AutomationState.setAccessibilityConnected(true)
     }
 
@@ -111,7 +121,14 @@ class AutomationAccessibilityService : AccessibilityService() {
             if (!caseSensitive) true
             else (n.text?.toString()?.contains(text) == true) || (n.contentDescription?.toString()?.contains(text) == true)
         }
-        val node = matches.firstOrNull { it.isVisibleToUser } ?: matches.firstOrNull() ?: return false
+        // Android's search is "contains", so "Confirm" also finds "Confirm activity". Prefer items whose
+        // whole label is exactly what the user typed; only fall back to partial matches if none exist.
+        val label = text.trim()
+        val exact = matches.filter { n ->
+            listOf(n.text, n.contentDescription).any { it?.toString()?.trim().equals(label, ignoreCase = !caseSensitive) }
+        }
+        val pool = exact.ifEmpty { matches }
+        val node = pool.firstOrNull { it.isVisibleToUser } ?: pool.firstOrNull() ?: return false
         var clickable: AccessibilityNodeInfo? = node
         var hops = 0
         while (clickable != null && !clickable.isClickable && hops < 6) { clickable = clickable.parent; hops++ }
@@ -129,6 +146,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     fun startRecording(sequenceId: String, sequenceName: String, recordTiming: Boolean): String? {
         val ov = overlay ?: return "The accessibility service is not ready yet. Turn it off and on again in Android Settings."
         if (ov.isShowing) return "A recording or coordinate picker is already open."
+        // Running automation would tap the recording layer and record its own taps, so switch it off first.
+        AutomationRunner.stop()
         AutomationRecorder.begin(sequenceId, sequenceName)
         ov.show(
             GestureCaptureOverlay.Mode.RECORD,
@@ -164,6 +183,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     fun pickGesture(title: String, onResult: (CapturedGesture?) -> Unit): String? {
         val ov = overlay ?: return "The accessibility service is not ready yet."
         if (ov.isShowing) return "A recording or coordinate picker is already open."
+        // Same reason as recording: a running sequence would "pick" its own tap.
+        AutomationRunner.stop()
         var delivered = false
         fun deliver(g: CapturedGesture?) { if (!delivered) { delivered = true; onResult(g) } }
         ov.show(

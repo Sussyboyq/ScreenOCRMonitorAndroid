@@ -62,6 +62,7 @@ class GestureCaptureOverlay(private val service: AutomationAccessibilityService)
     private var replaying = false
     private var lastGestureEnd = 0L
     private var count = 0
+    private var replayToken = 0
 
     val isShowing: Boolean get() = root != null
 
@@ -203,10 +204,11 @@ class GestureCaptureOverlay(private val service: AutomationAccessibilityService)
         val r = root ?: return
         val lp = params ?: return
         replaying = true
+        val token = ++replayToken
         lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try { wm.updateViewLayout(r, lp) } catch (_: Exception) { replaying = false; return }
         fun restore() {
-            if (root == null) return
+            if (root == null || token != replayToken) return
             lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
             try { wm.updateViewLayout(r, lp) } catch (_: Exception) { /* window removed */ }
             replaying = false
@@ -219,8 +221,8 @@ class GestureCaptureOverlay(private val service: AutomationAccessibilityService)
                 }
             }
             if (!accepted) { Toast_(service, "That touch could not be passed on to the app."); restore() }
-            handler.postDelayed({ restore() }, dur + 1200L) // safety net
-        }, 60L)
+            handler.postDelayed({ restore() }, dur + 1200L) // safety net (ignored if a newer replay started)
+        }, 80L)
     }
 
     @Suppress("FunctionName")

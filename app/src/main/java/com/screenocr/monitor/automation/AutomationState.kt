@@ -9,6 +9,8 @@ data class RunStatus(
     val stepText: String = "",
     val paused: Boolean = false,
     val stoppedByUser: Boolean = false,
+    /** The all-the-time sequence is off until the user presses "Run automations again". */
+    val loopOnHold: Boolean = false,
     val isTest: Boolean = false,
     val lastError: String? = null,
     val message: String = ""

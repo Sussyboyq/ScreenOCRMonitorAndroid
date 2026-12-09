@@ -112,7 +112,10 @@ class SequenceEditorActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val newId = intent.getStringExtra(EXTRA_SEQUENCE_ID)
         setIntent(intent)
+        // Brought to front for a different sequence (e.g. a recording just finished): show that one.
+        if (newId != null && newId != seqId) recreate()
     }
 
     override fun onResume() {
